@@ -127,31 +127,40 @@ export function buildPlainTextPlan(state) {
   const prefs = state?.prefs || {};
   const schedule = state?.schedule || { blocks: [], unscheduled: [], shortened: [], conflicts: [] };
   const lines = [
-    `${title} — ${formatDateLabel(dateKey)}`,
+    `# ${title} — ${formatDateLabel(dateKey)}`,
     `Window: ${prefs.dayStart || '08:30'}–${prefs.dayEnd || '18:00'} | Peak energy: ${prefs.energyStart || '08:30'}–${prefs.energyEnd || '12:30'}`,
     ''
   ];
 
-  for (const b of schedule.blocks || []) {
+  const blocks = Array.isArray(schedule.blocks) ? [...schedule.blocks] : [];
+  blocks.sort((a, b) => (a.startMin ?? 0) - (b.startMin ?? 0));
+  if (blocks.length) lines.push('## Schedule');
+  for (const b of blocks) {
     const mark = b.done ? '[x]' : '[ ]';
     const tags = [b.fixed ? 'Fixed' : null, b.locked ? 'Locked' : null, b.shortenedFrom ? `Shortened from ${fmtDur(b.shortenedFrom)}` : null].filter(Boolean);
     const tagStr = tags.length ? ` (${tags.join(', ')})` : '';
-    lines.push(`${formatClock(b.startMin)}–${formatClock(b.endMin)}  ${mark} ${b.title} [${fmtDur(b.minutes)}]${tagStr}`);
-    if (b.reason) lines.push(`    Why: ${b.reason}`);
+    lines.push(`- ${formatClock(b.startMin)}–${formatClock(b.endMin)} ${mark} **${b.title}** (${fmtDur(b.minutes)})${tagStr}`);
+    if (b.reason) lines.push(`  - Why: ${b.reason}`);
   }
 
   if (schedule.shortened?.length) {
-    lines.push('', 'Shortened to Fit:');
+    lines.push('', '## Shortened to Fit');
     for (const s of schedule.shortened) {
       lines.push(`- ${s.title}: ${fmtDur(s.originalMinutes)} -> ${fmtDur(s.scheduledMinutes)} (${s.reason})`);
     }
   }
 
   if (schedule.unscheduled?.length) {
-    lines.push('', 'Left Unscheduled:');
+    lines.push('', '## Left Unscheduled');
     for (const u of schedule.unscheduled) {
-      lines.push(`- ${u.title} (${fmtDur(u.minutes)}): ${u.reason}`);
+      const deadline = u.deadline ? `, due ${u.deadline}` : '';
+      lines.push(`- **${u.title}** (${fmtDur(u.minutes)}${deadline}): ${u.reason || 'No available slot.'}`);
     }
+  }
+
+  if (schedule.conflicts?.length) {
+    lines.push('', '## Scheduling Conflicts');
+    for (const conflict of schedule.conflicts) lines.push(`- ${conflict.message}`);
   }
 
   return lines.join('\n');
