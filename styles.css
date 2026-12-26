@@ -680,8 +680,6 @@ textarea {
   position: relative;
   padding: 12px 14px;
   background-color: var(--bg-surface);
-  background-image: linear-gradient(to bottom, rgba(229, 225, 216, 0.35) 1px, transparent 1px);
-  background-size: 100% 30px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
 }
@@ -717,14 +715,14 @@ textarea {
   border-left: 4px solid var(--block-fg, var(--accent));
   border-radius: var(--radius-sm);
   background: var(--block-bg, var(--bg-surface));
-  padding: 6px 10px;
+  padding: 7px 10px 10px;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 3px;
+  gap: 5px;
   box-shadow: var(--shadow-xs);
   transition: box-shadow 140ms ease, transform 120ms ease, opacity 140ms ease;
-  overflow: hidden;
 }
 
 .timeline-block:hover {
@@ -787,6 +785,8 @@ textarea {
 
 .block-actions {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
@@ -879,6 +879,52 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* Export preview and room controls */
+.export-actions, .share-inline-row, .share-btn-row, .share-capacity-pill, .paired-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-actions { padding: 12px 16px 0; }
+.modal-header, .export-actions, .modal-body > * { flex-shrink: 0; }
+.print-doc, #modal-share-body { overflow-wrap: anywhere; }
+.print-title { margin: 0 0 6px; font-size: 1.1rem; }
+.print-meta, .print-sub { color: var(--ink-secondary); font-size: .8rem; }
+.print-table { width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: 12px; }
+.print-table :is(th, td) {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.print-task-title, .paired-name { font-weight: 600; }
+.share-inline-row input { flex: 1 1 140px; min-width: 0; }
+.share-room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  align-items: center;
+  gap: 14px;
+}
+.share-qr-box { text-align: center; }
+.share-qr-box svg { max-width: 100%; height: auto; }
+.share-code-display { font: 700 1.6rem var(--font-mono); letter-spacing: .06em; color: var(--accent); }
+.share-capacity-pill { margin: 8px 0 12px; }
+.paired-list { margin: 0; padding: 0; list-style: none; }
+.paired-item { justify-content: space-between; padding: 8px 0; }
+.paired-item + .paired-item { border-top: 1px solid var(--border-subtle); }
+
+@media screen and (max-width: 540px) {
+  .header-actions { gap: 3px; }
+  .header-actions .btn { padding-inline: 6px; }
+  .brand-name { overflow: hidden; text-overflow: ellipsis; }
+  .header-brand { gap: 4px; }
+  .block-header { flex-direction: column; align-items: start; gap: 2px; }
+  .block-title { white-space: normal; }
+  .print-table { font-size: .78rem; }
 }
 
 /* Toast Notifications */

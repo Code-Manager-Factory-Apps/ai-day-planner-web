@@ -390,11 +390,11 @@ export function encodeQR(text, ecLevel = 'M') {
     const grid = base.map((row, r) => row.map((v, c) => (isFunc[r][c] ? v : (maskCondition(mask, r, c) ? v ^ 1 : v))));
     const fmt = bchFormatBits(actualEc, mask);
     // Write format info
-    for (let i = 0; i <= 5; i += 1) grid[8][i] = (fmt >>> i) & 1;
-    grid[8][7] = (fmt >>> 6) & 1;
+    for (let i = 0; i <= 5; i += 1) grid[i][8] = (fmt >>> i) & 1;
+    grid[7][8] = (fmt >>> 6) & 1;
     grid[8][8] = (fmt >>> 7) & 1;
-    grid[7][8] = (fmt >>> 8) & 1;
-    for (let i = 9; i < 15; i += 1) grid[14 - i][8] = (fmt >>> i) & 1;
+    grid[8][7] = (fmt >>> 8) & 1;
+    for (let i = 9; i < 15; i += 1) grid[8][14 - i] = (fmt >>> i) & 1;
 
     for (let i = 0; i < 8; i += 1) grid[8][size - 1 - i] = (fmt >>> i) & 1;
     for (let i = 8; i < 15; i += 1) grid[size - 15 + i][8] = (fmt >>> i) & 1;

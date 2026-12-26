@@ -178,9 +178,12 @@
         <h2 id="modal-export-title" class="modal-title">Export &amp; Print Plan</h2>
         <button type="button" class="btn btn-ghost btn-sm modal-close" data-close-modal="modal-export" aria-label="Close export dialog">✕</button>
       </div>
-      <div id="modal-export-body" class="modal-body">
-        <!-- Rendered by features/export/print.js / app.js -->
+      <div class="export-actions">
+        <button type="button" class="btn btn-primary" data-action="export-print">Print / Save PDF</button>
+        <button type="button" class="btn" data-action="export-download">Download HTML</button>
+        <button type="button" class="btn" data-action="export-copy">Copy plan</button>
       </div>
+      <div id="modal-export-body" class="modal-body"></div>
     </div>
   </div>
 

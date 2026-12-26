@@ -132,7 +132,7 @@ export function mountIntake(container, { store, onScheduleChange, onNotify } = {
       </section>
 
       <section class="card" aria-label="Task list">
-        <div class="card-header">
+        <div class="card-header" style="flex-wrap:wrap">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong>Tasks</strong>
             <span class="muted" data-role="task-summary" style="font-size:0.78rem;"></span>
@@ -319,7 +319,8 @@ export function mountIntake(container, { store, onScheduleChange, onNotify } = {
 
     if (!prefsOpen) return;
     // Avoid clobbering an actively focused input inside prefsBody
-    if (els.prefsBody.contains(document.activeElement)) return;
+    const active = document.activeElement;
+    if (els.prefsBody.contains(active) && active.matches('input[type="text"], input[type="number"], input[type="time"]')) return;
 
     const presetOptions = Object.entries(ENERGY_PRESETS).map(([key, info]) =>
       `<option value="${escapeHtml(key)}" ${prefs.energyPreset === key ? 'selected' : ''}>${escapeHtml(info.label)}</option>`

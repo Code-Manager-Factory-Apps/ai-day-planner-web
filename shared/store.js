@@ -3,6 +3,7 @@ import { SAMPLE_DAY, BUILTIN_TEMPLATES } from './sample-data.js';
 import { todayKey, fromMin, clamp } from './time.js';
 
 const STORAGE_KEY = 'daycraft.v1.state';
+const SESSION_ROOM_KEY = 'daycraft.v1.room';
 const SESSION_DEVICE_KEY = 'daycraft.v1.deviceId';
 const MAX_UNDO = 30;
 const MAX_HISTORY = 40;
@@ -51,16 +52,22 @@ function loadPersistedState() {
   const base = buildInitialState();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return base;
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw || '{}');
     if (!parsed || typeof parsed !== 'object') return base;
 
     const tasks = Array.isArray(parsed.tasks) ? parsed.tasks.map(createTask) : base.tasks;
     const prefs = createDefaultPrefs(parsed.prefs || base.prefs);
     const history = Array.isArray(parsed.history) ? parsed.history.slice(0, MAX_HISTORY) : [];
     const templates = Array.isArray(parsed.templates) ? parsed.templates.filter(t => t && !t.builtin) : [];
-    const pairedDevices = Array.isArray(parsed.pairedDevices)
-      ? parsed.pairedDevices.filter(d => d && d.deviceId).slice(0, MAX_PEERS)
+    const schedule = parsed.schedule && Array.isArray(parsed.schedule.blocks) ? parsed.schedule : null;
+    if (schedule?.stats) schedule.stats.doneCount = tasks.filter(task => task.done).length;
+    // Migrate old room data only in the session that owned it.
+    let session = parsed.room?.deviceId === base.room.deviceId ? parsed : {};
+    try {
+      session = JSON.parse(sessionStorage.getItem(SESSION_ROOM_KEY)) || session;
+    } catch { /* Keep the planner usable without session storage. */ }
+    const pairedDevices = Array.isArray(session.pairedDevices)
+      ? session.pairedDevices.filter(d => d && d.deviceId).slice(0, MAX_PEERS)
       : [];
 
     return {
@@ -73,16 +80,16 @@ function loadPersistedState() {
         : base.dayTitle,
       tasks,
       prefs,
-      schedule: parsed.schedule && Array.isArray(parsed.schedule.blocks) ? parsed.schedule : null,
+      schedule,
       history,
       templates,
       simTimeMin: Number.isFinite(parsed.simTimeMin) ? parsed.simTimeMin : null,
       room: {
-        code: typeof parsed.room?.code === 'string' ? parsed.room.code : '',
-        role: parsed.room?.role === 'host' ? 'host' : 'peer',
-        deviceId: getOrCreateSessionDeviceId(),
-        deviceName: typeof parsed.room?.deviceName === 'string' && parsed.room.deviceName.trim()
-          ? parsed.room.deviceName.trim().slice(0, 40)
+        code: typeof session.room?.code === 'string' ? session.room.code : '',
+        role: session.room?.role === 'host' ? 'host' : 'peer',
+        deviceId: base.room.deviceId,
+        deviceName: typeof session.room?.deviceName === 'string' && session.room.deviceName.trim()
+          ? session.room.deviceName.trim().slice(0, 40)
           : base.room.deviceName
       },
       pairedDevices,
@@ -99,6 +106,11 @@ export function createStore() {
 
   function persist() {
     try {
+      sessionStorage.setItem(SESSION_ROOM_KEY, JSON.stringify({
+        room: state.room, pairedDevices: state.pairedDevices
+      }));
+    } catch { /* Planner storage is independent of the room session. */ }
+    try {
       const toSave = {
         dateKey: state.dateKey,
         dayTitle: state.dayTitle,
@@ -107,9 +119,7 @@ export function createStore() {
         schedule: state.schedule,
         history: state.history,
         templates: state.templates,
-        simTimeMin: state.simTimeMin,
-        room: state.room,
-        pairedDevices: state.pairedDevices
+        simTimeMin: state.simTimeMin
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
     } catch {
@@ -216,12 +226,14 @@ export function createStore() {
       if (!target) return;
       pushUndoSnapshot();
       const nextDone = !target.done;
+      const tasks = state.tasks.map(t => t.id === taskId ? { ...t, done: nextDone } : t);
       state = {
         ...state,
-        tasks: state.tasks.map(t => (t.id === taskId ? { ...t, done: nextDone } : t)),
+        tasks,
         schedule: state.schedule
           ? {
               ...state.schedule,
+              stats: { ...state.schedule.stats, doneCount: tasks.filter(t => t.done).length },
               blocks: state.schedule.blocks.map(b => (b.taskId === taskId ? { ...b, done: nextDone } : b))
             }
           : state.schedule

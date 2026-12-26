@@ -769,16 +769,17 @@ export function buildSchedule(rawTasks = [], rawPrefs = {}, opts = {}) {
     .filter(b => b.kind === 'buffer')
     .reduce((sum, b) => sum + b.minutes, 0);
 
+  const remainingMin = dayEnd - plannedFromMin;
   const occupiedInWindow = placed.reduce(
-    (sum, b) => sum + overlapLength(b.startMin, b.endMin, dayStart, dayEnd),
+    (sum, b) => sum + overlapLength(b.startMin, b.endMin, plannedFromMin, dayEnd),
     0
   );
-  const freeMin = Math.max(0, dayWindowMin - occupiedInWindow);
+  const freeMin = Math.max(0, remainingMin - occupiedInWindow);
   const overflowMin = unscheduled.reduce((sum, u) => sum + u.minutes, 0)
     + shortened.reduce((sum, s) => sum + Math.max(0, s.originalMinutes - s.scheduledMinutes), 0);
   const doneCount = tasks.filter(t => t.done).length;
   const totalTaskCount = tasks.length;
-  const utilizationPct = clamp(Math.round((occupiedInWindow / dayWindowMin) * 100), 0, 100);
+  const utilizationPct = remainingMin ? clamp(Math.round((occupiedInWindow / remainingMin) * 100), 0, 100) : 0;
 
   return {
     blocks: placed,

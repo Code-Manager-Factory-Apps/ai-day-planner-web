@@ -46,13 +46,13 @@ function updateHeader(state) {
     const status = sharing?.getStatus?.();
     elements.shareBadge.textContent = status?.pairedCount ? `${status.pairedCount} paired` : '0';
     elements.shareBadge.setAttribute('aria-label', status?.pairedCount ? `${status.pairedCount} paired devices` : 'No paired devices');
+    elements.shareBadge.classList.toggle('is-hidden', !status?.pairedCount);
     elements.shareBadge.classList.toggle('is-active', Boolean(status?.pairedCount));
   }
 }
 
 function render(state = store.getState()) {
   updateHeader(state);
-  timeline?.render?.();
   intake?.render?.();
   history?.render?.();
   timeline?.updateNowMarker?.(getNow(state));
@@ -65,7 +65,7 @@ function persistAndPlan({ fromNow = false, rebalance = false } = {}) {
     ? rebalanceFromTime(state.tasks, state.prefs, currentMin, state.schedule?.blocks || [])
     : buildSchedule(state.tasks, state.prefs, fromNow
       ? { fromMin: currentMin, replanFromNow: true, prevBlocks: state.schedule?.blocks || [] }
-      : {});
+      : { prevBlocks: state.schedule?.blocks || [] });
   store.setSchedule(result);
   return result;
 }
@@ -90,20 +90,21 @@ function closeModal(modal) {
 
 function showExport() {
   if (!elements.exportBody || !elements.exportModal) return;
-  renderPrintSheet(elements.printSheet || elements.exportBody, store.getState());
-  if (elements.printSheet && elements.exportBody !== elements.printSheet) {
-    elements.exportBody.replaceChildren(elements.printSheet.cloneNode(true));
-  }
+  const state = store.getState();
+  renderPrintSheet(elements.printSheet, state);
+  renderPrintSheet(elements.exportBody, state);
   openModal(elements.exportModal);
 }
 
 function setActiveTab(tab) {
   activeTab = tab;
-  const narrow = window.matchMedia?.('(max-width: 760px)').matches;
+  const narrow = window.matchMedia?.('(max-width: 959px)').matches;
+  $('#left-col').classList.toggle('is-hidden', narrow && tab === 'timeline');
   const paneMap = { intake: elements.intakePane, history: elements.historyPane, timeline: elements.timelinePane };
   for (const [name, pane] of Object.entries(paneMap)) {
-    pane?.classList.toggle('is-hidden', Boolean(narrow && name !== tab));
-    pane?.classList.toggle('is-active', name === tab);
+    const visible = narrow ? name === tab : name === 'timeline' || name === (tab === 'history' ? 'history' : 'intake');
+    pane?.classList.toggle('is-hidden', !visible);
+    pane?.classList.toggle('is-active', visible);
   }
   $$('#mobile-nav [data-tab]').forEach(button => {
     const active = button.dataset.tab === tab;
@@ -172,14 +173,13 @@ function bindActions() {
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (!action) return;
     switch (action) {
-      case 'replan': replan({ fromNow: true }); break;
-      case 'rebalance': rebalance(); break;
       case 'undo': store.undo(); break;
       case 'export-print': printPlan(store.getState()); break;
       case 'export-download': downloadPrintableHtml(store.getState()); break;
       case 'export-copy': {
         const text = buildPlainTextPlan(store.getState());
-        navigator.clipboard?.writeText(text).then(() => notify('Plan copied to clipboard.')).catch(() => notify('Clipboard access is unavailable.', 'error'));
+        if (!navigator.clipboard) return notify('Clipboard access is unavailable.', 'error');
+        navigator.clipboard.writeText(text).then(() => notify('Plan copied to clipboard.')).catch(() => notify('Clipboard access is unavailable.', 'error'));
         break;
       }
       case 'share-close': sharing?.closeModal?.(); break;
@@ -236,13 +236,17 @@ function initialize() {
     store,
     onReplan: () => replan({ fromNow: true }),
     onRebalance: rebalance,
+    onScheduleChange,
     onEditTask: task => intake?.openTaskEditor?.(task),
     onNotify: notify
   });
   intake = elements.intakePane && mountIntake(elements.intakePane, { store, onScheduleChange, onNotify: notify });
   history = elements.historyPane && mountHistory(elements.historyPane, {
     store,
-    onApplyAndPlan: () => { persistAndPlan(); setActiveTab('timeline'); notify('Saved day loaded and scheduled.'); },
+    onApplyAndPlan: () => {
+      if (!store.getState().schedule) persistAndPlan();
+      setActiveTab('timeline');
+    },
     onNotify: notify
   });
   sharing = createShareController({

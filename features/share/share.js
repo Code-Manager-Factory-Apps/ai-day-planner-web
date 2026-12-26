@@ -166,7 +166,36 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
   const modal = document.getElementById('modal-share');
   const body = document.getElementById('modal-share-body');
 
-  const revokedDeviceIds = new Set();
+  // Keep revocations across reloads and room switches in this device session.
+  const revocations = new Map();
+  function revokedPeers() {
+    const key = 'daycraft.v1.revoked.' + getSelf().roomCode;
+    if (!revocations.has(key)) {
+      let ids = [];
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(key));
+        if (Array.isArray(saved)) ids = saved;
+      } catch { /* Use memory when storage is disabled. */ }
+      revocations.set(key, new Set(ids));
+    }
+    return revocations.get(key);
+  }
+
+  function revoke(id) {
+    const ids = revokedPeers();
+    ids.add(id);
+    try {
+      sessionStorage.setItem('daycraft.v1.revoked.' + getSelf().roomCode, JSON.stringify([...ids]));
+    } catch { /* Keep enforcing revocation in memory. */ }
+  }
+
+  const seenMessages = new Set();
+  function clearRelay() {
+    try {
+      localStorage.removeItem(STORAGE_RELAY_KEY);
+    } catch { /* Storage may be disabled. */ }
+  }
+  clearRelay(); // Discard any payload left by earlier versions.
   let channel = null;
   let applyingRemote = false;
   let lastBroadcastDigest = '';
@@ -193,17 +222,23 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
 
   function sendEnvelope(envelope) {
     const payload = { ...envelope, sentAt: Date.now(), nonce: Math.random().toString(36).slice(2, 8) };
+    let posted = false;
     if (channel) {
       try {
         channel.postMessage(payload);
+        posted = true;
       } catch {
         // Ignore closed channel errors
       }
     }
-    try {
-      localStorage.setItem(STORAGE_RELAY_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage fallback errors
+    if (!posted) {
+      try {
+        localStorage.setItem(STORAGE_RELAY_KEY, JSON.stringify(payload));
+      } catch {
+        // Storage fallback unavailable.
+      } finally {
+        clearRelay();
+      }
     }
     if (rtcChannel && rtcChannel.readyState === 'open') {
       try {
@@ -256,9 +291,16 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
     if (!self.roomCode || normalizeRoomCode(msg.roomCode) !== normalizeRoomCode(self.roomCode)) return;
     if (msg.targetDeviceId && msg.targetDeviceId !== self.deviceId) return;
 
+    if (msg.nonce) {
+      const key = JSON.stringify([self.roomCode, msg.fromDeviceId, msg.nonce]);
+      if (seenMessages.has(key)) return;
+      seenMessages.add(key);
+      if (seenMessages.size > 512) seenMessages.delete(seenMessages.values().next().value);
+    }
+
     // Enforce revocation immediately on both devices
     if (msg.type === 'unpair') {
-      if (msg.fromDeviceId) revokedDeviceIds.add(msg.fromDeviceId);
+      if (msg.fromDeviceId) revoke(msg.fromDeviceId);
       const removed = store.removePairedDevice(msg.fromDeviceId);
       if (msg.targetDeviceId === self.deviceId) {
         // We were unpaired from this peer; if no other peers remain, exit the room
@@ -282,7 +324,7 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
       return;
     }
 
-    if (revokedDeviceIds.has(msg.fromDeviceId)) {
+    if (revokedPeers().has(msg.fromDeviceId)) {
       return;
     }
 
@@ -342,7 +384,7 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
       });
       if (Array.isArray(msg.peers)) {
         for (const peer of msg.peers) {
-          if (peer?.deviceId && peer.deviceId !== self.deviceId && !revokedDeviceIds.has(peer.deviceId)) {
+          if (peer?.deviceId && peer.deviceId !== self.deviceId && !revokedPeers().has(peer.deviceId)) {
             if (memberCount(store.getState()) < MAX_ROOM_MEMBERS) {
               store.upsertPairedDevice({ deviceId: peer.deviceId, name: peer.name, status: 'connected' });
             }
@@ -373,7 +415,6 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
   }
 
   function startRoom() {
-    revokedDeviceIds.clear();
     const code = generateRoomCode();
     store.clearPairedDevices();
     store.setRoomMeta({ code, role: 'peer' });
@@ -388,7 +429,6 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
       onNotify?.('Enter a valid 6-character room code (e.g. K7M-4NP).', 'error');
       return false;
     }
-    revokedDeviceIds.clear();
     store.clearPairedDevices();
     store.setRoomMeta({ code, role: 'peer' });
 
@@ -409,10 +449,11 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
   }
 
   function unpairPeer(deviceId) {
+    clearRelay();
     const state = store.getState();
     const peer = state.pairedDevices.find(d => d.deviceId === deviceId);
     const self = getSelf();
-    revokedDeviceIds.add(deviceId);
+    revoke(deviceId);
     store.removePairedDevice(deviceId);
     if (self.roomCode) {
       sendEnvelope({
@@ -428,11 +469,12 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
   }
 
   function leaveRoom() {
+    clearRelay();
     const state = store.getState();
     const self = getSelf();
     if (self.roomCode) {
       for (const peer of state.pairedDevices) {
-        revokedDeviceIds.add(peer.deviceId);
+        revoke(peer.deviceId);
         sendEnvelope({
           type: 'unpair',
           roomCode: self.roomCode,
@@ -466,13 +508,17 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
     const digest = JSON.stringify(plan);
     if (!force && digest === lastBroadcastDigest) return;
     lastBroadcastDigest = digest;
-    sendEnvelope({
-      type: 'plan-sync',
-      roomCode: self.roomCode,
-      fromDeviceId: self.deviceId,
-      fromName: self.name,
-      plan
-    });
+    for (const peer of state.pairedDevices) {
+      if (revokedPeers().has(peer.deviceId)) continue;
+      sendEnvelope({
+        type: 'plan-sync',
+        roomCode: self.roomCode,
+        fromDeviceId: self.deviceId,
+        fromName: self.name,
+        targetDeviceId: peer.deviceId,
+        plan
+      });
+    }
   }
 
   function handleUrlHash() {
@@ -500,6 +546,8 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
       }
     }
 
+    // Consume the invite once so reload cannot reapply an old plan or rejoin.
+    history.replaceState(null, '', window.location.pathname + window.location.search);
     if (store.getState().room?.code !== code || decodedPlan) {
       joinRoom(code, decodedPlan);
       return true;
@@ -508,11 +556,12 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
   }
 
   // Optional serverless local-only WebRTC Offer/Answer (no external STUN/TURN servers)
-  function setupRtcChannel(dc) {
+  function setupRtcChannel(dc, answerer = false) {
     rtcChannel = dc;
     dc.onopen = () => {
       rtcStatus = 'Direct peer data channel open.';
-      broadcastPlan(true);
+      const self = getSelf();
+      if (answerer) sendEnvelope({ type: 'join', roomCode: self.roomCode, fromDeviceId: self.deviceId, fromName: self.name });
       renderModal();
     };
     dc.onmessage = ev => {
@@ -526,6 +575,11 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
       rtcStatus = 'Direct peer channel closed.';
       renderModal();
     };
+  }
+
+  function localSignal() {
+    const { type, sdp } = rtcPeer.localDescription;
+    return JSON.stringify({ type, sdp, roomCode: getSelf().roomCode });
   }
 
   async function createManualRtcOffer() {
@@ -552,7 +606,7 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
         }
       };
     });
-    rtcLocalSdp = JSON.stringify(rtcPeer.localDescription);
+    rtcLocalSdp = localSignal();
     rtcStatus = 'Copy this offer to your peer, then paste their answer below.';
     renderModal();
   }
@@ -569,12 +623,21 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
       onNotify?.('Invalid WebRTC signal JSON.', 'error');
       return;
     }
+    const code = normalizeRoomCode(desc.roomCode);
+    const currentCode = getSelf().roomCode;
+    if (!code || (currentCode && currentCode !== code) || (desc.type === 'answer' && !currentCode)) {
+      onNotify?.('Use a new signal from the same room or leave your current room first.', 'error');
+      return;
+    }
     if (desc.type === 'offer') {
-      if (!store.getState().room?.code) startRoom();
       rtcPeer?.close?.();
       rtcPeer = new RTCPeerConnection({ iceServers: [] });
-      rtcPeer.ondatachannel = ev => setupRtcChannel(ev.channel);
+      rtcPeer.ondatachannel = ev => setupRtcChannel(ev.channel, true);
       await rtcPeer.setRemoteDescription(desc);
+      if (!currentCode) {
+        store.clearPairedDevices();
+        store.setRoomMeta({ code, role: 'peer' });
+      }
       const answer = await rtcPeer.createAnswer();
       await rtcPeer.setLocalDescription(answer);
       await new Promise(resolve => {
@@ -587,7 +650,7 @@ export function createShareController({ store, onNotify, onPlanReceived } = {}) 
           }
         };
       });
-      rtcLocalSdp = JSON.stringify(rtcPeer.localDescription);
+      rtcLocalSdp = localSignal();
       rtcStatus = 'Answer generated — send it back to the first peer.';
       renderModal();
     } else if (desc.type === 'answer' && rtcPeer) {
